@@ -1,5 +1,6 @@
 import { AppError } from "@/server/lib/errors";
 import { getRequiredEnvValue } from "@/server/lib/runtime-env";
+import { getRequestCredential } from "@/server/lib/dataforseo/request-credential";
 import type { ErrorCode } from "@/shared/error-codes";
 // Type-only: erased at compile, so no runtime cycle with envelope.ts (which
 // imports DataforseoErrorClassifier from here the same way).
@@ -66,7 +67,22 @@ function createAuthenticatedFetch(
   maxServerErrorRetries = DATAFORSEO_MAX_RETRIES,
 ) {
   return async (url: RequestInfo, init?: RequestInit): Promise<Response> => {
-    const apiKey = await getRequiredEnvValue("DATAFORSEO_API_KEY");
+    /**
+     * ⚠️ THE REQUEST'S OWN CREDENTIAL WINS, AND THAT IS THE WHOLE POINT.
+     *
+     * A caller that supplied one is telling us whose DataForSEO account should
+     * be billed for this call. Falling back to the deployment key when a
+     * request credential is present would silently charge the operator for a
+     * lookup an organization asked for on its own account.
+     *
+     * The env key remains as a fallback for LOCAL DEVELOPMENT and for
+     * deployments that genuinely own the account. In production behind Gudz it
+     * is expected to be unset, and `getRequiredEnvValue` then throws — which is
+     * the correct, loud failure for "nobody's account can pay for this".
+     */
+    const apiKey =
+      getRequestCredential() ??
+      (await getRequiredEnvValue("DATAFORSEO_API_KEY"));
     const headers = new Headers(init?.headers);
     headers.set("Authorization", `Basic ${apiKey}`);
     // Resolve the signal once so retries share the overall request timeout

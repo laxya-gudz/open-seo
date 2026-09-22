@@ -12,6 +12,10 @@ import { MCP_SCOPE } from "@/lib/oauth-resource";
 import { resolveCloudflareAccessContext } from "@/middleware/ensure-user/cloudflareAccess";
 import { resolveLocalNoAuthContext } from "@/middleware/ensure-user/delegated";
 import {
+  readCredentialHeader,
+  withRequestCredential,
+} from "@/server/lib/dataforseo/request-credential";
+import {
   createWorkersOAuthMcpProps,
   hostedWorkersOAuthMcpPropsSchema,
   MCP_AUTH_CONTEXT_PROP,
@@ -230,5 +234,23 @@ export async function handleSelfHostedOpenSeoMcpRequest(
     baseUrl: getPublicOrigin(request),
   });
 
-  return createRequestHandler(props)(request, env, ctx);
+  /**
+   * ⚠️ THE CALLER MAY BRING ITS OWN DataForSEO CREDENTIAL.
+   *
+   * A self-hosted deployment holds one key for everybody, which is wrong when
+   * each organization owns its own DataForSEO account. So the credential rides
+   * as a transport header and is scoped to THIS request only.
+   *
+   * Read here and nowhere else, and deliberately NOT folded into `props`:
+   * anything in `props` reaches `ToolContext`, and a credential that reached
+   * tool context would be one refactor away from a tool argument, a schema
+   * entry, or an error message. It goes straight into AsyncLocalStorage, where
+   * only the DataForSEO client can read it and nothing can serialise it.
+   *
+   * Absent header ⇒ no store ⇒ `core.ts` falls back to the env key, which is
+   * how local development and operator-owned deployments keep working.
+   */
+  return withRequestCredential(readCredentialHeader(request.headers), () =>
+    createRequestHandler(props)(request, env, ctx),
+  );
 }
